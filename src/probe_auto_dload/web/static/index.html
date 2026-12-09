@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProbeAutoDLoad — 嵌入式 MCU 批量自动识别与烧录工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="workbench-shell">
+    <!-- Top Instrument Masthead -->
+    <header class="masthead">
+      <div class="brand-lockup">
+        <span class="probe-led" id="ws-indicator" title="实时遥测通道连接状态"></span>
+        <div>
+          <h1 class="app-title">ProbeAutoDLoad</h1>
+          <p class="app-subtitle">MCU 批量自动识别接入与多固件烧录上位机</p>
+        </div>
+      </div>
+
+      <!-- Primary Driver Selector Tabs (Strictly Registered Drivers: J-Link / pyOCD / OpenOCD) -->
+      <nav class="driver-switcher" id="driver-tabs" aria-label="选择调试探针驱动"></nav>
+
+      <!-- Preset & Simulation Mode Toolbar -->
+      <div class="masthead-tools">
+        <div class="preset-bar">
+          <label for="preset-select" class="sr-only">配置预设</label>
+          <select id="preset-select" class="control-input compact-select" title="加载已保存的板卡烧录预设">
+            <option value="">选择板卡预设...</option>
+          </select>
+          <button type="button" id="btn-save-preset" class="btn btn-quiet">保存为预设</button>
+          <button type="button" id="btn-delete-preset" class="btn btn-quiet" hidden>删除预设</button>
+        </div>
+
+        <label class="sim-toggle" title="无需物理板卡即可演练完整“接入识别 → 擦除烧录 → 等待断开 → 下一片”闭环">
+          <input type="checkbox" id="chk-simulation-mode" />
+          <span>靶机仿真联调</span>
+        </label>
+      </div>
+    </header>
+
+    <!-- Validation / Operation Banner -->
+    <div id="global-alert" class="alert-banner" role="alert" hidden>
+      <span id="global-alert-text"></span>
+      <button type="button" id="btn-dismiss-alert" class="alert-close" aria-label="关闭提示">关闭</button>
+    </div>
+
+    <!-- Asymmetric Two-Column Instrument Rack -->
+    <main class="instrument-grid">
+      <!-- LEFT RACK: Common Config + Multi-Firmware Map + Dynamic Driver Config -->
+      <section class="config-rack" id="config-rack" aria-label="烧录参数配置区">
+        <!-- Bay 1: Common Debugger & Target Configuration -->
+        <div class="instrument-bay">
+          <div class="bay-header">
+            <h2 class="bay-title">公共调试与目标参数</h2>
+            <span class="bay-note" id="toolchain-probe-hint">正在检测本机工具链...</span>
+          </div>
+
+          <div class="field-grid two-col">
+            <div class="field-group" data-field="mcu_model">
+              <label for="inp-mcu-model">待烧录 MCU 型号 <span class="req-mark">*</span></label>
+              <input
+                type="text"
+                id="inp-mcu-model"
+                class="control-input mono-input"
+                value="STM32F407VG"
+                placeholder="例如 STM32F407VG、STM32F103C8、nRF52840_xxAA"
+                list="common-mcu-suggestions"
+                autocomplete="off"
+              />
+              <datalist id="common-mcu-suggestions">
+                <option value="STM32F103C8"></option>
+                <option value="STM32F407VG"></option>
+                <option value="STM32G474RE"></option>
+                <option value="STM32H743VI"></option>
+                <option value="GD32F303CC"></option>
+                <option value="nRF52840_xxAA"></option>
+                <option value="RP2040"></option>
+              </datalist>
+            </div>
+
+            <div class="field-group" data-field="protocol">
+              <label for="sel-protocol">调试传输协议 <span class="req-mark">*</span></label>
+              <select id="sel-protocol" class="control-input">
+                <option value="swd">SWD (两线串行调试)</option>
+                <option value="jtag">JTAG (四线/五线标准边界扫描)</option>
+              </select>
+            </div>
+
+            <div class="field-group" data-field="speed_khz">
+              <label for="inp-speed-khz">调试器时钟速率 (kHz) <span class="req-mark">*</span></label>
+              <div class="input-with-presets">
+                <input
+                  type="number"
+                  id="inp-speed-khz"
+                  class="control-input mono-input"
+                  value="4000"
+                  min="5"
+                  max="100000"
+                  step="100"
+                />
+                <div class="quick-speeds" role="group" aria-label="常用速率快捷选择">
+                  <button type="button" class="chip-btn" data-speed="1000">1M</button>
+                  <button type="button" class="chip-btn is-selected" data-speed="4000">4M</button>
+                  <button type="button" class="chip-btn" data-speed="8000">8M</button>
+                  <button type="button" class="chip-btn" data-speed="12000">12M</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-group" data-field="erase_mode">
+              <label for="sel-erase-mode">Flash 擦除方式 <span class="req-mark">*</span></label>
+              <select id="sel-erase-mode" class="control-input">
+                <option value="sector">扇区按需擦除 (仅擦除固件覆盖扇区)</option>
+                <option value="chip">全片擦除 (Chip Erase，整片清空后写入)</option>
+                <option value="mass">批量解锁全擦 (Mass Erase，含跨区/保护解锁)</option>
+                <option value="none">不预先擦除 (直接写入或保留未覆盖区)</option>
+              </select>
+            </div>
+          </div>
+
+          <details class="advanced-timing">
+            <summary>治具接触防抖与轮询间隔设置</summary>
+            <div class="field-grid three-col timing-grid">
+              <div class="field-group" data-field="poll_interval_sec">
+                <label for="inp-poll-sec">探测轮询间隔 (秒)</label>
+                <input type="number" id="inp-poll-sec" class="control-input mono-input" value="0.25" min="0.05" max="5" step="0.05" />
+              </div>
+              <div class="field-group" data-field="connect_debounce_count">
+                <label for="inp-conn-debounce">接入确认连续次数</label>
+                <input type="number" id="inp-conn-debounce" class="control-input mono-input" value="2" min="1" max="10" step="1" />
+              </div>
+              <div class="field-group" data-field="disconnect_debounce_count">
+                <label for="inp-disc-debounce">断开确认连续次数</label>
+                <input type="number" id="inp-disc-debounce" class="control-input mono-input" value="2" min="1" max="10" step="1" />
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Bay 2: Multi-Firmware Memory Map Table -->
+        <div class="instrument-bay" data-field="firmwares">
+          <div class="bay-header">
+            <div>
+              <h2 class="bay-title">待烧录固件映射表</h2>
+              <p class="bay-desc">支持多固件按序烧录（如 Bootloader + 分区表 + 主程序）；<code class="inline-code">.bin</code> 文件须填写起始地址。</p>
+            </div>
+            <div class="bay-actions">
+              <input type="file" id="hidden-fw-upload" multiple accept=".bin,.hex,.elf,.axf,.s19,.mot" hidden />
+              <button type="button" id="btn-upload-fw" class="btn btn-secondary">上传固件文件</button>
+              <button type="button" id="btn-add-fw-row" class="btn btn-secondary">添加固件条目</button>
+            </div>
+          </div>
+
+          <div class="fw-table-wrap">
+            <table class="fw-table" aria-label="待烧录固件列表">
+              <thead>
+                <tr>
+                  <th class="col-check">启用</th>
+                  <th class="col-label">备注名称</th>
+                  <th class="col-path">固件本地路径</th>
+                  <th class="col-addr">起始地址 (Hex)</th>
+                  <th class="col-ops">操作</th>
+                </tr>
+              </thead>
+              <tbody id="fw-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Bay 3: Schema-Driven Driver-Specific Configuration -->
+        <div class="instrument-bay">
+          <div class="bay-header">
+            <div>
+              <h2 class="bay-title" id="driver-bay-title">驱动专属配置</h2>
+              <p class="bay-desc" id="driver-bay-desc"></p>
+            </div>
+          </div>
+          <div id="driver-schema-form" class="field-grid two-col"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT CONSOLE: Operator Beacon + Cycle Pipeline + Simulation Bench + Telemetry -->
+      <section class="fixture-console" aria-label="批量自动烧录监控台">
+        <!-- THE MEMORABLE FOCAL POINT: Industrial Operator Fixture Beacon -->
+        <div class="operator-beacon phase-idle" id="operator-beacon">
+          <div class="beacon-top">
+            <div class="beacon-signal">
+              <span class="beacon-lamp" aria-hidden="true"></span>
+              <div>
+                <div class="beacon-state-tag" id="beacon-phase-label">待命状态</div>
+                <h2 class="beacon-headline" id="beacon-headline">空闲待命，配置参数后点击“开始自动烧录”</h2>
+              </div>
+            </div>
+            <div class="beacon-target-badge" id="beacon-target-badge" hidden></div>
+          </div>
+
+          <p class="beacon-probe-detail" id="beacon-probe-detail">
+            启动后系统将持续监测探针总线：识别 MCU 接入 → 自动执行擦除与多固件烧录 → 等待当前 MCU 断开 → 自动归位等待下一片。
+          </p>
+
+          <!-- 4-Step Genuine Sequential Physical Cycle Pipeline -->
+          <ol class="cycle-pipeline" id="cycle-pipeline" aria-label="单板自动烧录四阶段流水">
+            <li class="pipe-step" data-step="connect">
+              <span class="step-num">1</span>
+              <span class="step-name">识别 MCU 接入</span>
+            </li>
+            <li class="pipe-step" data-step="erase">
+              <span class="step-num">2</span>
+              <span class="step-name">Flash 擦除</span>
+            </li>
+            <li class="pipe-step" data-step="flash">
+              <span class="step-num">3</span>
+              <span class="step-name">多固件写入</span>
+            </li>
+            <li class="pipe-step" data-step="disconnect">
+              <span class="step-num">4</span>
+              <span class="step-name">等待 MCU 断开</span>
+            </li>
+          </ol>
+
+          <!-- Primary Batch Session Action Bar + Tabular Yield Counters -->
+          <div class="beacon-controls-row">
+            <div class="session-cta-group">
+              <button type="button" id="btn-start-session" class="btn btn-primary-action">
+                开始自动烧录
+              </button>
+              <button type="button" id="btn-stop-session" class="btn btn-danger-action" disabled>
+                停止自动烧录
+              </button>
+              <button type="button" id="btn-reset-stats" class="btn btn-quiet">
+                清零批次统计
+              </button>
+            </div>
+
+            <dl class="yield-metrics" aria-label="当前批次烧录良率统计">
+              <div class="metric-cell">
+                <dt>已处理总数</dt>
+                <dd id="stat-total">0</dd>
+              </div>
+              <div class="metric-cell metric-pass">
+                <dt>成功片数</dt>
+                <dd id="stat-pass">0</dd>
+              </div>
+              <div class="metric-cell metric-fail">
+                <dt>失败片数</dt>
+                <dd id="stat-fail">0</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>批次良率</dt>
+                <dd id="stat-yield">--</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <!-- Conditional Virtual Target Bench Bar (Shown when Simulation Mode is enabled) -->
+        <div class="sim-bench-bar" id="sim-bench-bar" hidden>
+          <div class="sim-bench-info">
+            <strong>虚拟靶机治具台</strong>
+            <span id="sim-status-label">当前靶机状态：悬空未接入</span>
+          </div>
+          <div class="sim-bench-actions">
+            <button type="button" id="btn-sim-connect" class="btn btn-sim-plug">模拟 MCU 接入治具</button>
+            <button type="button" id="btn-sim-disconnect" class="btn btn-secondary" disabled>模拟 MCU 断开治具</button>
+            <label class="sim-fault-check" title="勾选后下一次烧录将模拟扇区 CRC 校验失败，用于测试异常恢复流程">
+              <input type="checkbox" id="chk-sim-fault" />
+              <span>注入下次烧录故障</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Cycle Ledger & Live Debugger Telemetry Console -->
+        <div class="telemetry-split">
+          <!-- Recent Board Cycle History Ledger -->
+          <div class="instrument-bay ledger-bay">
+            <div class="bay-header">
+              <h3 class="bay-title">单板烧录批次记录</h3>
+              <span class="bay-note" id="history-count-note">共 0 条记录</span>
+            </div>
+            <div class="ledger-scroll">
+              <table class="ledger-table" aria-label="单板烧录历史记录">
+                <thead>
+                  <tr>
+                    <th>序号</th>
+                    <th>时间</th>
+                    <th>驱动 / 目标</th>
+                    <th>结果</th>
+                    <th class="num-col">耗时</th>
+                    <th>摘要说明</th>
+                  </tr>
+                </thead>
+                <tbody id="history-table-body">
+                  <tr class="empty-row">
+                    <td colspan="6">尚未烧录板卡。配置左侧参数并点击“开始自动烧录”后，每片 MCU 的烧录结果与耗时将在此逐条记录。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Real-Time Probe Log Terminal -->
+          <div class="instrument-bay terminal-bay">
+            <div class="bay-header">
+              <h3 class="bay-title">实时探针输出日志</h3>
+              <button type="button" id="btn-clear-log-view" class="btn btn-quiet">清空视图</button>
+            </div>
+            <div class="terminal-viewport" id="log-terminal" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Local Server Filesystem Browser Modal (Avoids browser C:\fakepath limits) -->
+  <div class="modal-backdrop" id="fs-modal" role="dialog" aria-modal="true" aria-labelledby="fs-modal-title" hidden>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="fs-modal-title" class="bay-title">浏览本机文件</h2>
+        <button type="button" id="btn-close-fs-modal" class="btn btn-quiet">关闭</button>
+      </div>
+      <div class="fs-nav-bar">
+        <button type="button" id="btn-fs-up" class="btn btn-secondary">上级目录</button>
+        <input type="text" id="inp-fs-current-path" class="control-input mono-input" placeholder="留空显示磁盘分区，或输入目录路径回车" />
+        <button type="button" id="btn-fs-go" class="btn btn-secondary">前往</button>
+      </div>
+      <div class="fs-entry-list" id="fs-entry-list"></div>
+    </div>
+  </div>
+
+  <!-- Preset Name Prompt Modal (Clean inline dialog avoiding browser window.prompt blocks) -->
+  <div class="modal-backdrop" id="preset-modal" role="dialog" aria-modal="true" aria-labelledby="preset-modal-title" hidden>
+    <div class="modal-panel modal-compact">
+      <div class="modal-header">
+        <h2 id="preset-modal-title" class="bay-title">保存当前烧录预设方案</h2>
+        <button type="button" id="btn-close-preset-modal" class="btn btn-quiet">取消</button>
+      </div>
+      <div class="modal-body-pad">
+        <label for="inp-preset-name">预设方案名称</label>
+        <input type="text" id="inp-preset-name" class="control-input" placeholder="例如：STM32F407-产线Boot+App" />
+        <div class="modal-footer-actions">
+          <button type="button" id="btn-confirm-save-preset" class="btn btn-primary-action">确认保存预设</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

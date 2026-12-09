@@ -1,0 +1,1127 @@
+/* ProbeAutoDLoad — Daylight Benchtop Hardware Instrument Design System */
+:root {
+  /* 6 Named Core Palette Tokens */
+  --bench-chassis: #e2e8f0;
+  --faceplate: #f7f9fc;
+  --bezel-rule: #c1cddb;
+  --technical-ink: #131e29;
+  --probe-cobalt: #0a58a3;
+  --solder-amber: #b86b00;
+
+  /* Supporting Instrument Tones */
+  --surface-input: #ffffff;
+  --surface-recessed: #edf2f7;
+  --ink-secondary: #47586b;
+  --ink-muted: #677788;
+  --signal-pass: #0f7b43;
+  --signal-pass-bg: #eaf7f0;
+  --signal-fail: #b42318;
+  --signal-fail-bg: #fdf0ef;
+  --signal-armed-bg: #e8f1fb;
+  --signal-flash-bg: #fef5e7;
+  --terminal-bg: #151f2b;
+  --terminal-ink: #dbe4ee;
+
+  --font-sans: "HarmonyOS Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bench-chassis);
+  color: var(--technical-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+:focus-visible {
+  outline: 2px solid var(--probe-cobalt);
+  outline-offset: 1px;
+}
+
+.workbench-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  max-width: 1720px;
+  margin: 0 auto;
+  border-left: 1px solid var(--bezel-rule);
+  border-right: 1px solid var(--bezel-rule);
+  background: var(--faceplate);
+}
+
+/* Masthead */
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 18px;
+  background: #eef3f8;
+  border-bottom: 2px solid var(--bezel-rule);
+  flex-wrap: wrap;
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.probe-led {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8c9bab;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.probe-led.is-online {
+  background: var(--signal-pass);
+}
+
+.app-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--technical-ink);
+}
+
+.app-subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+/* Driver Selector Tabs */
+.driver-switcher {
+  display: inline-flex;
+  border: 1px solid var(--bezel-rule);
+  background: var(--surface-recessed);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.driver-tab {
+  appearance: none;
+  border: none;
+  border-right: 1px solid var(--bezel-rule);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 7px 18px;
+  cursor: pointer;
+}
+
+.driver-tab:last-child {
+  border-right: none;
+}
+
+.driver-tab:hover:not(:disabled) {
+  background: #e3ebf4;
+  color: var(--technical-ink);
+}
+
+.driver-tab.is-active {
+  background: var(--probe-cobalt);
+  color: #ffffff;
+}
+
+.driver-tab:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.masthead-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.preset-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  background: var(--surface-input);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--technical-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Alert Banner */
+.alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 18px;
+  border-bottom: 1px solid #e2b4b0;
+  background: var(--signal-fail-bg);
+  color: var(--signal-fail);
+  font-weight: 600;
+}
+
+.alert-banner.is-info {
+  background: var(--signal-armed-bg);
+  border-bottom-color: #aac8e8;
+  color: var(--probe-cobalt);
+}
+
+.alert-close {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Main Asymmetric Two-Column Rack */
+.instrument-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(470px, 46%) minmax(510px, 54%);
+  align-items: stretch;
+}
+
+.config-rack {
+  border-right: 2px solid var(--bezel-rule);
+  display: flex;
+  flex-direction: column;
+}
+
+.config-rack.is-locked {
+  background: #f2f5f9;
+}
+
+.fixture-console {
+  display: flex;
+  flex-direction: column;
+  background: #f3f6fa;
+}
+
+.instrument-bay {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--bezel-rule);
+  background: var(--faceplate);
+}
+
+.bay-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.bay-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--technical-ink);
+}
+
+.bay-desc {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  max-width: 68ch;
+}
+
+.bay-note {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.bay-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inline-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 4px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--bezel-rule);
+  border-radius: 2px;
+}
+
+/* Form Controls */
+.field-grid {
+  display: grid;
+  gap: 11px 14px;
+}
+
+.field-grid.two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field-grid.three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-group.span-full {
+  grid-column: 1 / -1;
+}
+
+.field-group label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--technical-ink);
+}
+
+.field-help {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.req-mark {
+  color: var(--signal-fail);
+}
+
+.control-input {
+  width: 100%;
+  height: 33px;
+  padding: 5px 9px;
+  border: 1px solid #adbac9;
+  border-radius: 3px;
+  background: var(--surface-input);
+  color: var(--technical-ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+}
+
+select.control-input {
+  padding: 0 26px 0 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+textarea.control-input {
+  height: auto;
+  min-height: 58px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.control-input:disabled {
+  background: #ebeff5;
+  color: var(--ink-secondary);
+  cursor: not-allowed;
+}
+
+.mono-input {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-select {
+  width: 215px;
+  height: 31px;
+}
+
+.field-group.has-error .control-input,
+.instrument-bay.has-error {
+  border-color: var(--signal-fail);
+  background-color: #fffafa;
+}
+
+.input-with-presets {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.quick-speeds {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.chip-btn {
+  height: 33px;
+  padding: 0 7px;
+  border: 1px solid #adbac9;
+  border-radius: 3px;
+  background: var(--surface-recessed);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.chip-btn.is-selected {
+  border-color: var(--probe-cobalt);
+  background: var(--signal-armed-bg);
+  color: var(--probe-cobalt);
+  font-weight: 700;
+}
+
+.path-input-row {
+  display: flex;
+  gap: 5px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  padding-top: 2px;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--probe-cobalt);
+}
+
+.advanced-timing {
+  margin-top: 11px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--bezel-rule);
+}
+
+.advanced-timing summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.timing-grid {
+  margin-top: 9px;
+}
+
+/* Multi-Firmware Memory Map Table */
+.fw-table-wrap {
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  overflow-x: auto;
+  background: var(--surface-input);
+}
+
+.fw-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.fw-table th {
+  text-align: left;
+  padding: 7px 8px;
+  background: var(--surface-recessed);
+  border-bottom: 1px solid var(--bezel-rule);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.fw-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e3e9f0;
+  vertical-align: middle;
+}
+
+.fw-table tr:last-child td {
+  border-bottom: none;
+}
+
+.fw-table tr.is-disabled-row {
+  opacity: 0.55;
+}
+
+.col-check {
+  width: 40px;
+  text-align: center;
+}
+
+.col-label {
+  width: 92px;
+}
+
+.col-addr {
+  width: 118px;
+}
+
+.col-ops {
+  width: 96px;
+  white-space: nowrap;
+}
+
+.fw-row-ops {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary-action {
+  height: 38px;
+  padding: 0 20px;
+  background: var(--probe-cobalt);
+  border-color: #07447f;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.btn-primary-action:hover:not(:disabled) {
+  background: #084987;
+}
+
+.btn-danger-action {
+  height: 38px;
+  padding: 0 16px;
+  background: #ffffff;
+  border-color: var(--signal-fail);
+  color: var(--signal-fail);
+  font-size: 14px;
+}
+
+.btn-danger-action:hover:not(:disabled) {
+  background: var(--signal-fail);
+  color: #ffffff;
+}
+
+.btn-secondary {
+  background: var(--surface-input);
+  border-color: #9fb0c3;
+  color: var(--technical-ink);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--surface-recessed);
+}
+
+.btn-quiet {
+  height: 29px;
+  padding: 0 9px;
+  background: transparent;
+  border-color: var(--bezel-rule);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+}
+
+.btn-quiet:hover:not(:disabled) {
+  background: var(--surface-recessed);
+  color: var(--technical-ink);
+}
+
+.btn-icon-sm {
+  height: 28px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+/* THE MEMORABLE FOCAL ELEMENT: Industrial Operator Fixture Beacon */
+.operator-beacon {
+  padding: 14px 18px;
+  border-bottom: 2px solid var(--bezel-rule);
+  background: #edf1f6;
+  border-left: 6px solid #6b7c8f;
+}
+
+.operator-beacon.phase-waiting-connect {
+  background: var(--signal-armed-bg);
+  border-left-color: var(--probe-cobalt);
+}
+
+.operator-beacon.phase-flashing {
+  background: var(--signal-flash-bg);
+  border-left-color: var(--solder-amber);
+}
+
+.operator-beacon.phase-pass-disconnect {
+  background: var(--signal-pass-bg);
+  border-left-color: var(--signal-pass);
+}
+
+.operator-beacon.phase-fail-disconnect,
+.operator-beacon.phase-error {
+  background: var(--signal-fail-bg);
+  border-left-color: var(--signal-fail);
+}
+
+.beacon-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.beacon-signal {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.beacon-lamp {
+  width: 18px;
+  height: 18px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #738496;
+  border: 2px solid rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+}
+
+.phase-waiting-connect .beacon-lamp {
+  background: var(--probe-cobalt);
+  animation: beacon-ready-pulse 1.8s ease-in-out infinite;
+}
+
+.phase-flashing .beacon-lamp {
+  background: var(--solder-amber);
+}
+
+.phase-pass-disconnect .beacon-lamp {
+  background: var(--signal-pass);
+}
+
+.phase-fail-disconnect .beacon-lamp,
+.phase-error .beacon-lamp {
+  background: var(--signal-fail);
+}
+
+@keyframes beacon-ready-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(10, 88, 163, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(10, 88, 163, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phase-waiting-connect .beacon-lamp {
+    animation: none;
+  }
+}
+
+.beacon-state-tag {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.beacon-headline {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  color: var(--technical-ink);
+}
+
+.beacon-target-badge {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.beacon-probe-detail {
+  margin: 7px 0 11px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+}
+
+/* 4-Stage Sequential Flash Cycle Pipeline */
+.cycle-pipeline {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.82);
+  overflow: hidden;
+}
+
+.pipe-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-right: 1px solid var(--bezel-rule);
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.pipe-step:last-child {
+  border-right: none;
+}
+
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #9eb0c2;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.pipe-step.is-current {
+  background: var(--probe-cobalt);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.pipe-step.is-current .step-num {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.pipe-step.is-done {
+  background: #e1f3e9;
+  color: var(--signal-pass);
+  font-weight: 600;
+}
+
+.pipe-step.is-done .step-num {
+  border-color: var(--signal-pass);
+  background: var(--signal-pass);
+  color: #ffffff;
+}
+
+.pipe-step.is-fault {
+  background: #fbe4e2;
+  color: var(--signal-fail);
+  font-weight: 700;
+}
+
+/* Controls & Tabular Yield Counters */
+.beacon-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.session-cta-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.yield-metrics {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(74px, auto));
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  background: #ffffff;
+}
+
+.metric-cell {
+  padding: 5px 12px;
+  border-right: 1px solid var(--bezel-rule);
+}
+
+.metric-cell:last-child {
+  border-right: none;
+}
+
+.metric-cell dt {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.metric-cell dd {
+  margin: 1px 0 0;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-pass dd {
+  color: var(--signal-pass);
+}
+
+.metric-fail dd {
+  color: var(--signal-fail);
+}
+
+/* Virtual Target Bench Bar */
+.sim-bench-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  background: #fff9eb;
+  border-bottom: 1px solid #e0c78c;
+  flex-wrap: wrap;
+}
+
+.sim-bench-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.sim-bench-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-sim-plug {
+  background: var(--signal-pass);
+  border-color: #0b5e33;
+  color: #ffffff;
+}
+
+.btn-sim-plug:hover:not(:disabled) {
+  background: #0c6637;
+}
+
+.sim-fault-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--signal-fail);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Telemetry Split: History Ledger + Terminal */
+.telemetry-split {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.ledger-bay {
+  flex: 0 0 auto;
+}
+
+.ledger-scroll {
+  max-height: 170px;
+  overflow-y: auto;
+  border: 1px solid var(--bezel-rule);
+  border-radius: 3px;
+  background: #ffffff;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.ledger-table th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  padding: 6px 9px;
+  background: var(--surface-recessed);
+  border-bottom: 1px solid var(--bezel-rule);
+  color: var(--ink-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ledger-table td {
+  padding: 6px 9px;
+  border-bottom: 1px solid #eaeef3;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-table td:nth-child(1),
+.ledger-table td:nth-child(2),
+.ledger-table td:nth-child(4),
+.ledger-table td:nth-child(5) {
+  white-space: nowrap;
+}
+
+.ledger-table .num-col {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.empty-row td {
+  padding: 16px 12px;
+  color: var(--ink-muted);
+  text-align: left;
+  white-space: normal !important;
+}
+
+.badge-pass,
+.badge-fail {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 2px;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.badge-pass {
+  background: var(--signal-pass-bg);
+  color: var(--signal-pass);
+}
+
+.badge-fail {
+  background: var(--signal-fail-bg);
+  color: var(--signal-fail);
+}
+
+/* Terminal Bay */
+.terminal-bay {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-bottom: none;
+}
+
+.terminal-viewport {
+  flex: 1;
+  min-height: 230px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 3px;
+  border: 1px solid #0e161f;
+  background: var(--terminal-bg);
+  color: var(--terminal-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.log-line {
+  display: flex;
+  gap: 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-ts {
+  color: #7e93a8;
+  flex-shrink: 0;
+}
+
+.log-lvl-success {
+  color: #5eead4;
+}
+
+.log-lvl-error {
+  color: #fca5a5;
+}
+
+.log-lvl-driver {
+  color: #cbd5e1;
+}
+
+/* Modal Dialogs */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(19, 30, 41, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 50;
+}
+
+.modal-panel {
+  width: 100%;
+  max-width: 680px;
+  background: var(--faceplate);
+  border: 1px solid var(--bezel-rule);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+}
+
+.modal-compact {
+  max-width: 420px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--bezel-rule);
+  background: var(--surface-recessed);
+}
+
+.modal-body-pad {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.fs-nav-bar {
+  display: flex;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--bezel-rule);
+}
+
+.fs-entry-list {
+  overflow-y: auto;
+  padding: 8px 12px;
+  min-height: 260px;
+}
+
+.fs-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid #e7edf4;
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--technical-ink);
+  cursor: pointer;
+}
+
+.fs-item:hover {
+  background: var(--signal-armed-bg);
+}
+
+.fs-item-kind {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+/* Responsive Layout down to Tablet & Mobile */
+@media (max-width: 1080px) {
+  .instrument-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .config-rack {
+    border-right: none;
+    border-bottom: 2px solid var(--bezel-rule);
+  }
+
+  /* Put live fixture console first on narrow screens during production monitoring */
+  .fixture-console {
+    order: -1;
+    border-bottom: 2px solid var(--bezel-rule);
+  }
+}
+
+@media (max-width: 640px) {
+  .field-grid.two-col,
+  .field-grid.three-col {
+    grid-template-columns: 1fr;
+  }
+
+  .cycle-pipeline {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .yield-metrics {
+    width: 100%;
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
