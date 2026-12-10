@@ -80,14 +80,14 @@ pip install -e ".[jlink,pyocd]"
 ### 2. 启动上位机工作台
 
 ```powershell
-# 默认绑定 127.0.0.1:8765 并自动以独立桌面应用窗口 (--app) 打开工作台
+# 默认优先绑定 127.0.0.1:18765（若遇端口占用或 Windows Hyper-V/WinNAT 端口保留会自动顺延切换可用端口），并自动以独立桌面窗口 (--app) 打开工作台
 python -m probe_auto_dload
 
-# 自定义端口或仅启动后台服务（不自动弹窗）
-python -m probe_auto_dload --host 127.0.0.1 --port 8765 --no-browser
+# 自定义端口或仅启动后台服务（加 --strict-port 可禁用端口自动顺延）
+python -m probe_auto_dload --host 127.0.0.1 --port 18765 --no-browser
 ```
 
-启动后在浏览器或自动弹出的独立桌面窗口中访问 `http://127.0.0.1:8765`。
+启动后在浏览器或自动弹出的独立桌面窗口中访问控制台打印的监听地址（默认 `http://127.0.0.1:18765`）。
 
 ### 3. 运行测试与代码质量检查
 

@@ -52,3 +52,10 @@
   - 调整多固件表列宽比例并为路径输入框绑定完整路径悬停 `title`；
   - 为 `ConfigValidationError` 增加纯净中文 `user_message` 字段供前端横幅直接展示；
   - 收紧面板纵向间距与历史表最大高度，在 `1440x920` 首屏可直接展示 11+ 行实时探针日志。二次浏览器硬刷新回归截图验证全部 6 项问题彻底消除，并在 `820x920` 窄屏视口下验证单列响应式布局零横向溢出。
+
+### 问题 6：Windows 下启动报 `[Errno 13] ... [winerror 10013] 以一种访问权限不允许的方式做了一个访问套接字的尝试`
+- **根因定位**：通过 `netsh interface ipv4 show excludedportrange protocol=tcp` 排查确认，Windows Hyper-V / WSL2 / WinNAT 服务在开机时动态保留了 `8081..8780` 连续 700 个 TCP 端口排除段。任何进程尝试 `bind(('127.0.0.1', 8763))` 或 `8765` 均会被 Windows 内核网络栈以 `WSAEACCES`（`WinError 10013`）拒绝；此外旧版入口在确认端口绑定成功前便启动浏览器弹窗线程，会导致绑定失败时弹出无效页面。
+- **修复方案**：
+  1. 在 `src/probe_auto_dload/__main__.py` 中新增 `bind_server_socket()`：Windows 下采用 `SO_EXCLUSIVEADDRUSE` 预先真实绑定监听套接字并直接移交 `uvicorn.Server.run(sockets=[sock])`（彻底消除端口探测与服务启动之间的竞态窗口）；
+  2. 将默认首选端口调整至避开 WinNAT 高频低位保留区的 `18765`，并在遇到 `WinError 10013`（系统保留）或 `WinError 10048`（端口占用）时自动扫描顺延至下一个可用端口（如 `8763 -> 8781`），同时支持 `--port 0` 系统随机分配与 `--strict-port` 严格失败模式；
+  3. 仅在 `server.started` 就绪后才使用实际绑定成功的端口打开桌面工作台窗口。

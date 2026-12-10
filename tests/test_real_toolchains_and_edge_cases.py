@@ -1,3 +1,4 @@
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -5,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from probe_auto_dload.__main__ import PortBindError, bind_server_socket
 from probe_auto_dload.__main__ import main as cli_main
 from probe_auto_dload.drivers import create_default_registry
 from probe_auto_dload.drivers.base import (
@@ -233,3 +235,55 @@ def test_web_api_edge_routes_and_cli_help(tmp_path: Path) -> None:
         )
         assert client.post("/api/session/stop").status_code == 200
         assert client.post("/api/session/reset-stats").status_code == 200
+
+
+def test_bind_server_socket_falls_back_on_occupied_or_winerror_10013_excluded_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Real OS socket contention: occupy a localhost port, verify automatic fallback to next free port
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    occupied_port = int(blocker.getsockname()[1])
+    try:
+        sock, actual_port, notice = bind_server_socket(
+            "127.0.0.1", occupied_port, strict_port=False
+        )
+        try:
+            assert actual_port != occupied_port
+            assert actual_port > 0
+            assert notice is not None and str(occupied_port) in notice
+        finally:
+            sock.close()
+
+        with pytest.raises(PortBindError, match=str(occupied_port)):
+            bind_server_socket("127.0.0.1", occupied_port, strict_port=True)
+    finally:
+        blocker.close()
+
+    # 2. Simulated Windows Hyper-V / WinNAT excluded port block (Errno 13 / WinError 10013 on 8763..8780)
+    import probe_auto_dload.__main__ as main_mod
+
+    real_try_bind = main_mod._try_bind_single_port
+
+    def fake_excluded_range(host: str, port: int) -> tuple[socket.socket, int]:
+        if 8763 <= port <= 8780:
+            err = PermissionError(13, "以一种访问权限不允许的方式做了一个访问套接字的尝试。")
+            err.winerror = 10013  # type: ignore[attr-defined]
+            raise err
+        return real_try_bind(host, port)
+
+    monkeypatch.setattr(main_mod, "_try_bind_single_port", fake_excluded_range)
+
+    sock2, resolved_port, notice2 = bind_server_socket("127.0.0.1", 8763, strict_port=False)
+    try:
+        assert resolved_port >= 8781
+        assert notice2 is not None
+        assert "8763" in notice2
+    finally:
+        sock2.close()
+
+    with pytest.raises(PortBindError, match="Hyper-V|WinNAT|保留|10013"):
+        bind_server_socket("127.0.0.1", 8763, strict_port=True)
