@@ -29,10 +29,26 @@ class FakeJLinkCommanderRunner:
                 stdout="Connecting to target via SWD\nCannot connect to target.\n",
                 stderr="",
             )
+        if "EnableFlashDLVerify" in script_content:
+            return CommandResult(
+                returncode=0,
+                stdout=(
+                    "J-Link>exec EnableFlashDLVerify = 1\n"
+                    "ERROR: Unknown command\n"
+                    "Downloading file...\n"
+                    "O.K.\n"
+                    "OnDisconnectTarget() end - Took 632us\n"
+                ),
+                stderr="",
+            )
         if self.fail_flash and ("loadbin" in script_content or "loadfile" in script_content):
             return CommandResult(
                 returncode=1,
-                stdout="Downloading file...\nError: Programming failed @ address 0x08000000\n",
+                stdout=(
+                    "Downloading file...\n"
+                    "Error: Programming failed @ address 0x08000000\n"
+                    "OnDisconnectTarget() end - Took 510us\n"
+                ),
                 stderr="",
             )
         return CommandResult(
@@ -221,3 +237,48 @@ def test_jlink_pylink_sdk_backend_closes_handle_each_cycle_and_respects_sector_v
     assert event_names.count("flash_file") == 3
     assert ("reset", 10, False) in state["events"]
     assert event_names[-1] == "close"
+
+
+def test_jlink_hex_with_leftover_address_omits_bin_only_addr_and_reports_real_error_line(
+    tmp_path: Path,
+) -> None:
+    led_hex = tmp_path / "LED.hex"
+    led_hex.write_text(":020000040800F2\n:00000001FF\n", encoding="utf-8")
+    common = CommonConfig.from_dict(
+        {
+            "mcu_model": "STM32F103ZE",
+            "protocol": "swd",
+            "speed_khz": 4000,
+            "erase_mode": "sector",
+            "firmwares": [
+                {"path": str(led_hex), "address": "0x08000000", "enabled": True},
+            ],
+        },
+        check_files_exist=True,
+    )
+
+    runner = FakeJLinkCommanderRunner(should_connect=True)
+    driver = JLinkDriver(command_runner=runner, executable_finder=lambda _: "C:/SEGGER/JLink.exe")
+    registry = DriverRegistry()
+    registry.register(driver)
+    cfg = registry.normalize_driver_config(
+        driver, {"backend": "jlink_exe", "verify_after_flash": True}
+    )
+
+    res = driver.erase_and_flash(common, cfg)
+    assert res.success is True
+    script = runner.calls[0]["script"]
+    assert "exec SetVerifyDownload = 1" in script
+    assert "EnableFlashDLVerify" not in script
+    # JLink LoadFile <Addr> is (.bin only); .hex must NOT receive ", 0x08000000"
+    assert f'loadfile "{led_hex}"\n' in script
+
+    # When a real flash error occurs, message must report the Error line, not OnDisconnectTarget()
+    fail_runner = FakeJLinkCommanderRunner(should_connect=True, fail_flash=True)
+    fail_driver = JLinkDriver(
+        command_runner=fail_runner, executable_finder=lambda _: "C:/SEGGER/JLink.exe"
+    )
+    fail_res = fail_driver.erase_and_flash(common, cfg)
+    assert fail_res.success is False
+    assert "Programming failed @ address 0x08000000" in fail_res.message
+    assert "OnDisconnectTarget" not in fail_res.message

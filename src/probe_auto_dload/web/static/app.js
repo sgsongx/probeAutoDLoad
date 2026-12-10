@@ -314,7 +314,12 @@
         fw.path = inpPath.value;
         inpPath.title = fw.path;
         const needsAddr = inferNeedsAddress(fw.path);
-        inpAddr.placeholder = needsAddr ? "0x08000000" : "内嵌地址";
+        if (!needsAddr) {
+          fw.address = "";
+          inpAddr.value = "";
+        }
+        inpAddr.disabled = state.running || !needsAddr;
+        inpAddr.placeholder = needsAddr ? "0x08000000" : "使用内嵌地址";
       });
       tdPath.appendChild(inpPath);
 
@@ -324,9 +329,12 @@
       inpAddr.type = "text";
       inpAddr.className = "control-input mono-input";
       const needsAddr = inferNeedsAddress(fw.path);
-      inpAddr.placeholder = needsAddr ? "0x08000000" : "内嵌地址";
-      inpAddr.value = fw.address || "";
-      inpAddr.disabled = state.running;
+      if (!needsAddr && fw.address) {
+        fw.address = "";
+      }
+      inpAddr.placeholder = needsAddr ? "0x08000000" : "使用内嵌地址";
+      inpAddr.value = needsAddr ? (fw.address || "") : "";
+      inpAddr.disabled = state.running || !needsAddr;
       inpAddr.addEventListener("input", () => {
         fw.address = inpAddr.value;
       });
@@ -346,9 +354,9 @@
       btnBrowse.addEventListener("click", () => {
         openFsBrowser(fw.path, (picked) => {
           fw.path = picked;
-          if (!inferNeedsAddress(picked) && fw.address === "0x08000000" && index > 0) {
+          if (!inferNeedsAddress(picked)) {
             fw.address = "";
-          } else if (inferNeedsAddress(picked) && !fw.address) {
+          } else if (!fw.address) {
             fw.address = "0x08000000";
           }
           renderFirmwareTable();

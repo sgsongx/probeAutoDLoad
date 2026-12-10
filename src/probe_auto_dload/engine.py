@@ -337,6 +337,10 @@ class BatchAutoFlashEngine:
 
         if self._stop_event.is_set():
             return
+        # Allow USB debug probe endpoint teardown after probe_target() before opening flash session
+        if not self._simulation_mode and job.poll_interval_sec >= 0.05:
+            if self._stop_event.wait(timeout=min(0.12, job.poll_interval_sec)):
+                return
         self._execute_flash_cycle(job, driver, presence.target_id)
 
     def _execute_flash_cycle(

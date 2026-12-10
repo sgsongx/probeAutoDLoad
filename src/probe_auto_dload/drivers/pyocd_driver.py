@@ -499,12 +499,14 @@ class PyOcdDriver(ProbeDriver):
 
         elapsed = time.monotonic() - started
         if res.returncode != 0:
+            err_lines = [ln.strip() for ln in res.combined_output.splitlines() if ln.strip()]
+            detail = err_lines[-1] if err_lines else f"exit {res.returncode}"
             return FlashExecutionResult(
                 success=False,
                 erased=False,
                 flashed_files=(),
                 duration_sec=elapsed,
-                message=f"pyOCD load failed (exit {res.returncode})",
+                message=f"pyOCD load failed: {detail}",
                 logs=tuple(logs),
             )
         return FlashExecutionResult(

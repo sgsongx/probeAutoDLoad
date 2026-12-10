@@ -323,7 +323,9 @@ class OpenOcdDriver(ProbeDriver):
         active_fws = common.active_firmwares
         for fw in active_fws:
             braced_path = _tcl_brace_path(fw.path)
-            addr_suffix = f" {fw.address_hex}" if fw.address is not None else ""
+            addr_suffix = (
+                f" {fw.address_hex}" if (fw.requires_address and fw.address is not None) else ""
+            )
             if common.erase_mode is EraseMode.SECTOR:
                 tcl_steps.append(f"flash write_image erase unlock {braced_path}{addr_suffix}")
             elif common.erase_mode in (EraseMode.CHIP, EraseMode.MASS):
@@ -334,7 +336,9 @@ class OpenOcdDriver(ProbeDriver):
         if driver_config.get("verify_after_flash", True):
             for fw in active_fws:
                 braced_path = _tcl_brace_path(fw.path)
-                addr_suffix = f" {fw.address_hex}" if fw.address is not None else ""
+                addr_suffix = (
+                    f" {fw.address_hex}" if (fw.requires_address and fw.address is not None) else ""
+                )
                 tcl_steps.append(f"verify_image {braced_path}{addr_suffix}")
 
         if driver_config.get("reset_after_flash", True):

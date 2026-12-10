@@ -59,3 +59,14 @@
   1. 在 `src/probe_auto_dload/__main__.py` 中新增 `bind_server_socket()`：Windows 下采用 `SO_EXCLUSIVEADDRUSE` 预先真实绑定监听套接字并直接移交 `uvicorn.Server.run(sockets=[sock])`（彻底消除端口探测与服务启动之间的竞态窗口）；
   2. 将默认首选端口调整至避开 WinNAT 高频低位保留区的 `18765`，并在遇到 `WinError 10013`（系统保留）或 `WinError 10048`（端口占用）时自动扫描顺延至下一个可用端口（如 `8763 -> 8781`），同时支持 `--port 0` 系统随机分配与 `--strict-port` 严格失败模式；
   3. 仅在 `server.started` 就绪后才使用实际绑定成功的端口打开桌面工作台窗口。
+
+### 问题 7：J-Link 识别到 STM32F103ZE 芯片后烧录 `.hex` 报失败（`OnDisconnectTarget() end` / `ERROR: Unknown command`）
+- **硬件实测复现**：针对已接入的 `Segger J-Link PLUS (V7.98a)` + `STM32F103ZE`（`SW-DP ID 0x1BA01477`）+ `D:\LED.hex` 复现探针完整输出日志，定位到三处叠加问题：
+  1. **直接根因（无效的 J-Link 校验开关指令）**：开启“烧录后校验 Flash”时，旧版脚本发送了 `exec EnableFlashDLVerify = 1`，J-Link V7.98a 返回 `ERROR: Unknown command`；虽然随后的 `loadfile` 实际已完成 Flash 比对写入与复位运行（返回码 `0`），但输出中的 `ERROR:` 触发了驱动的错误关键字判定，导致整次烧录被判为失败。
+  2. **错误摘要提取偏差**：失败时旧版提取了标准输出的最后一行（`OnDisconnectTarget() end - Took 632us`），掩盖了前面真正的 `ERROR:` 行。
+  3. **`.hex` / `.elf` 内嵌地址与首行默认起始地址冲突**：UI 首行默认填有 `0x08000000`，选择 `D:\LED.hex` 后未自动清空该地址，导致向仅对 `.bin` 接受地址参数的 `LoadFile <FileName>, [<Addr> (.bin only)]`（及 OpenOCD `flash write_image` 偏移参数）多传了 `0x08000000`。
+- **修复与实板验证**：
+  1. 在 `src/probe_auto_dload/drivers/jlink.py` 中将校验配置修正为 J-Link V7.98a 官方支持的 `exec SetVerifyDownload = 1` / `0`；
+  2. 改进 `_extract_jlink_error_line()` 精确提取包含错误关键字的故障行，并在探测切换到烧录之间增加 USB 句柄释放缓冲与瞬时通信超时重试；
+  3. 在 J-Link、OpenOCD 驱动以及前端固件表格（`app.js`）中对 `.hex` / `.elf` 等自带内嵌地址的格式自动忽略并清空起始地址输入框；
+  4. 连接实板 `STM32F103ZE` 实测 `D:\LED.hex` 烧录：0.36s 完成连接、校验下载与复位运行（`O.K.`，零报错）。

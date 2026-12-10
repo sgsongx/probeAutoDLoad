@@ -30,10 +30,16 @@ _JLINK_FAILURE_MARKERS = (
     "could not connect",
     "cannot connect to j-link",
     "no j-link found",
+    "communication timed out",
     "error:",
     "programming failed",
     "verification failed",
     "unknown device",
+)
+
+_JLINK_TRANSIENT_USB_MARKERS = (
+    "cannot connect to j-link",
+    "communication timed out",
 )
 
 # SEGGER TIF constants matching pylink.enums.JLinkInterfaces (JTAG=0, SWD=1)
@@ -301,8 +307,8 @@ class JLinkDriver(ProbeDriver):
 
             tif = _TIF_SWD if common.protocol is TransportProtocol.SWD else _TIF_JTAG
             handle.set_tif(tif)
-            if driver_config.get("verify_after_flash", True):
-                handle.exec_command("EnableFlashDLVerify = 1")
+            verify_flag = 1 if driver_config.get("verify_after_flash", True) else 0
+            handle.exec_command(f"SetVerifyDownload = {verify_flag}")
             for cmd in _split_extra_commands(driver_config.get("extra_commands")):
                 handle.exec_command(cmd)
 
@@ -320,8 +326,9 @@ class JLinkDriver(ProbeDriver):
                 erased = True
 
             for idx, fw in enumerate(common.active_firmwares, start=1):
-                addr = fw.address if fw.address is not None else 0
-                addr_note = f" @ {fw.address_hex}" if fw.address is not None else ""
+                use_addr = fw.requires_address and fw.address is not None
+                addr = fw.address if use_addr and fw.address is not None else 0
+                addr_note = f" @ {fw.address_hex}" if use_addr else " (embedded address)"
                 _log(
                     f"[J-Link/pylink] Flashing firmware ({idx}/{len(common.active_firmwares)}): {fw.path}{addr_note}"
                 )
@@ -451,8 +458,8 @@ class JLinkDriver(ProbeDriver):
 
         lines = self._build_header_lines(common, driver_config)
         lines.append("h")
-        if driver_config.get("verify_after_flash", True):
-            lines.append("exec EnableFlashDLVerify = 1")
+        verify_enabled = bool(driver_config.get("verify_after_flash", True))
+        lines.append(f"exec SetVerifyDownload = {1 if verify_enabled else 0}")
         if common.erase_mode is EraseMode.NONE:
             lines.append("exec SetAllowFlashCache = 0")
 
@@ -463,12 +470,10 @@ class JLinkDriver(ProbeDriver):
         active_fws = common.active_firmwares
         for fw in active_fws:
             norm_path = str(Path(fw.path))
-            if fw.requires_address or (fw.file_format == "bin" and fw.address is not None):
-                lines.append(f'loadbin "{norm_path}", {fw.address_hex}')
-                if driver_config.get("verify_after_flash", True):
-                    lines.append(f'verifybin "{norm_path}", {fw.address_hex}')
-            elif fw.address is not None:
+            if fw.requires_address and fw.address is not None:
                 lines.append(f'loadfile "{norm_path}", {fw.address_hex}')
+                if verify_enabled:
+                    lines.append(f'verifybin "{norm_path}", {fw.address_hex}')
             else:
                 lines.append(f'loadfile "{norm_path}"')
 
@@ -480,6 +485,10 @@ class JLinkDriver(ProbeDriver):
             f"[J-Link/CLI] Executing batch flash for {common.mcu_model} ({len(active_fws)} firmware(s), erase={common.erase_mode.value})..."
         )
         code, output = self._run_jlink_script(lines, driver_config, timeout_sec=120.0)
+        if any(m in output.lower() for m in _JLINK_TRANSIENT_USB_MARKERS):
+            time.sleep(0.15)
+            code, output = self._run_jlink_script(lines, driver_config, timeout_sec=120.0)
+
         for out_line in output.splitlines():
             if out_line.strip():
                 _log(f"[J-Link] {out_line.strip()}")
@@ -488,7 +497,7 @@ class JLinkDriver(ProbeDriver):
         lowered = output.lower()
         failed = code != 0 or any(marker in lowered for marker in _JLINK_FAILURE_MARKERS)
         if failed:
-            reason = _extract_last_meaningful_line(output) or f"JLink.exe exited with code {code}"
+            reason = _extract_jlink_error_line(output) or f"JLink.exe exited with code {code}"
             return FlashExecutionResult(
                 success=False,
                 erased=False,
@@ -515,5 +524,13 @@ def _split_extra_commands(raw: Any) -> list[str]:
 
 
 def _extract_last_meaningful_line(output: str) -> str:
+    return _extract_jlink_error_line(output)
+
+
+def _extract_jlink_error_line(output: str) -> str:
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        low = ln.lower()
+        if any(marker in low for marker in _JLINK_FAILURE_MARKERS):
+            return ln
     return lines[-1] if lines else ""

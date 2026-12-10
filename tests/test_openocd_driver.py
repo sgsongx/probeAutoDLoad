@@ -167,3 +167,31 @@ def test_openocd_requires_explicit_target_cfg_when_mcu_family_cannot_be_inferred
 
     with pytest.raises(ConfigValidationError, match="target_cfg"):
         driver.validate_driver_config(common, cfg, check_files_exist=True)
+
+
+def test_openocd_omits_address_offset_for_hex_or_elf_even_if_address_field_populated(
+    tmp_path: Path,
+) -> None:
+    led_hex = tmp_path / "LED.hex"
+    led_hex.write_text(":020000040800F2\n:00000001FF\n", encoding="utf-8")
+    common = CommonConfig.from_dict(
+        {
+            "mcu_model": "STM32F103ZE",
+            "protocol": "swd",
+            "speed_khz": 4000,
+            "erase_mode": "sector",
+            "firmwares": [{"path": str(led_hex), "address": "0x08000000"}],
+        },
+        check_files_exist=True,
+    )
+    runner = FakeOpenOcdRunner(target_present=True)
+    driver = OpenOcdDriver(command_runner=runner, executable_finder=lambda _: "openocd")
+    registry = DriverRegistry()
+    registry.register(driver)
+    cfg = registry.normalize_driver_config(driver, {"verify_after_flash": True})
+
+    res = driver.erase_and_flash(common, cfg)
+    assert res.success is True
+    flash_cmd = " ".join(runner.calls[0])
+    assert f"flash write_image erase unlock {{{led_hex.as_posix()}}}" in flash_cmd
+    assert f"{{{led_hex.as_posix()}}} 0x08000000" not in flash_cmd
