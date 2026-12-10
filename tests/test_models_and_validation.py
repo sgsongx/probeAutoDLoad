@@ -160,3 +160,40 @@ def test_flash_job_config_roundtrip_and_debounce_validation(tmp_path: Path) -> N
             {**exported, "connect_debounce_count": 0},
             check_files_exist=True,
         )
+
+
+def test_common_config_supports_s37_without_start_address_and_rejects_unsupported_extension(
+    tmp_path: Path,
+) -> None:
+    s37_fw = tmp_path / "app_efr32_or_stm32.s37"
+    s37_fw.write_text(
+        "S00600004844521B\nS30908000000112233443E\nS70508000000F2\n",
+        encoding="utf-8",
+    )
+    cfg = CommonConfig.from_dict(
+        {
+            "mcu_model": "STM32F103ZE",
+            "protocol": "swd",
+            "speed_khz": 4000,
+            "erase_mode": "sector",
+            "firmwares": [{"path": str(s37_fw), "address": "", "enabled": True}],
+        },
+        check_files_exist=True,
+    )
+    assert cfg.active_firmwares[0].file_format == "s37"
+    assert cfg.active_firmwares[0].requires_address is False
+    assert cfg.active_firmwares[0].address is None
+
+    bad_ext = tmp_path / "notes.txt"
+    bad_ext.write_text("not a firmware", encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="s37"):
+        CommonConfig.from_dict(
+            {
+                "mcu_model": "STM32F103ZE",
+                "protocol": "swd",
+                "speed_khz": 4000,
+                "erase_mode": "sector",
+                "firmwares": [{"path": str(bad_ext), "enabled": True}],
+            },
+            check_files_exist=True,
+        )

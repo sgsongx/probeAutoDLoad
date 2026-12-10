@@ -143,10 +143,10 @@
           <div class="bay-header">
             <div>
               <h2 class="bay-title">待烧录固件映射表</h2>
-              <p class="bay-desc">支持多固件按序烧录（如 Bootloader + 分区表 + 主程序）；<code class="inline-code">.bin</code> 文件须填写起始地址。</p>
+              <p class="bay-desc">支持 <code class="inline-code">.bin</code> / <code class="inline-code">.hex</code> / <code class="inline-code">.elf</code> / <code class="inline-code">.s37</code> 等多固件按序烧录；仅 <code class="inline-code">.bin</code> 文件须填写起始地址。</p>
             </div>
             <div class="bay-actions">
-              <input type="file" id="hidden-fw-upload" multiple accept=".bin,.hex,.elf,.axf,.s19,.mot" hidden />
+              <input type="file" id="hidden-fw-upload" multiple accept=".bin,.hex,.elf,.axf,.out,.s19,.s28,.s37,.srec,.mot" hidden />
               <button type="button" id="btn-upload-fw" class="btn btn-secondary">上传固件文件</button>
               <button type="button" id="btn-add-fw-row" class="btn btn-secondary">添加固件条目</button>
             </div>

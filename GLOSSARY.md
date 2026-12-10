@@ -21,7 +21,7 @@ _Avoid_: Interface, wire mode, bus
 ### 烧录配置
 
 **Firmware Image（固件镜像）**:
-单个待写入 Flash 的程序文件条目，包含文件路径、格式（`.bin` / `.hex` / `.elf`）、起始烧录地址及启用状态。一次任务可包含多个有序的 **Firmware Image**。
+单个待写入 Flash 的程序文件条目，包含文件路径、格式（`.bin` / `.hex` / `.elf` / `.s37` 等）、起始烧录地址及启用状态。一次任务可包含多个有序的 **Firmware Image**。
 _Avoid_: Binary, ROM, file
 
 **Erase Mode（擦除方式）**:

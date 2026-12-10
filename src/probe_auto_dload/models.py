@@ -62,6 +62,22 @@ class EraseMode(str, Enum):
         )
 
 
+SUPPORTED_FIRMWARE_FORMATS: tuple[str, ...] = (
+    "bin",
+    "hex",
+    "elf",
+    "axf",
+    "out",
+    "s19",
+    "s28",
+    "s37",
+    "srec",
+    "mot",
+)
+
+SRECORD_FIRMWARE_FORMATS: tuple[str, ...] = ("s19", "s28", "s37", "srec", "mot")
+
+
 def parse_optional_address(raw: Any) -> int | None:
     """Parse an optional memory address from int or decimal/hex string (e.g. '0x08000000')."""
     if raw is None or isinstance(raw, bool):
@@ -124,6 +140,12 @@ class FirmwareImage:
         if not clean_path:
             raise ConfigValidationError(
                 f"第 #{index + 1} 项固件尚未填写文件路径", field_name="firmwares"
+            )
+        if self.file_format not in SUPPORTED_FIRMWARE_FORMATS:
+            allowed = ", ".join(f".{ext}" for ext in SUPPORTED_FIRMWARE_FORMATS)
+            raise ConfigValidationError(
+                f"不支持的固件格式 '.{self.file_format}'（第 #{index + 1} 项），支持格式：{allowed}",
+                field_name="firmwares",
             )
         if self.address is not None and self.address < 0:
             raise ConfigValidationError(

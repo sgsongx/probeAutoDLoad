@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,9 +22,11 @@ from probe_auto_dload.drivers.base import (
     TargetPresence,
 )
 from probe_auto_dload.models import (
+    SRECORD_FIRMWARE_FORMATS,
     CommonConfig,
     ConfigValidationError,
     EraseMode,
+    FirmwareImage,
     TransportProtocol,
 )
 
@@ -349,45 +353,46 @@ class PyOcdDriver(ProbeDriver):
         uid = str(driver_config.get("probe_uid") or "").strip() or None
         opts = self._build_session_options(common, driver_config)
         active_fws = common.active_firmwares
-        files = [(fw.path, fw.file_format, fw.address) for fw in active_fws]
-        keep_unwritten = common.erase_mode is EraseMode.NONE
+        with ExitStack() as stack:
+            try:
+                files = self._prepare_pyocd_files(active_fws, stack, _log)
+                keep_unwritten = common.erase_mode is EraseMode.NONE
 
-        _log(
-            f"[pyOCD/SDK] Connecting to {common.mcu_model} ({common.protocol.value.upper()} @ {common.speed_khz} kHz, erase={common.erase_mode.value})..."
-        )
-        try:
-            gateway.flash(
-                unique_id=uid,
-                options=opts,
-                erase_mode=common.erase_mode.value,
-                files=files,
-                smart_flash=bool(driver_config.get("smart_flash", True)),
-                trust_crc=bool(driver_config.get("trust_crc", False)),
-                keep_unwritten=keep_unwritten,
-                reset_after=bool(driver_config.get("reset_after_flash", True)),
-            )
-            elapsed = time.monotonic() - started
-            _log(f"[pyOCD/SDK] Programmed {len(active_fws)} firmware(s) in {elapsed:.2f}s.")
-            return FlashExecutionResult(
-                success=True,
-                erased=common.erase_mode is not EraseMode.NONE,
-                flashed_files=tuple(fw.path for fw in active_fws),
-                duration_sec=elapsed,
-                message=f"Flashed {len(active_fws)} firmware(s) via pyOCD SDK in {elapsed:.2f}s",
-                logs=tuple(logs),
-            )
-        except Exception as exc:
-            elapsed = time.monotonic() - started
-            err = f"pyOCD flash failed: {exc}"
-            _log(f"[pyOCD/SDK] ERROR: {err}")
-            return FlashExecutionResult(
-                success=False,
-                erased=False,
-                flashed_files=(),
-                duration_sec=elapsed,
-                message=err,
-                logs=tuple(logs),
-            )
+                _log(
+                    f"[pyOCD/SDK] Connecting to {common.mcu_model} ({common.protocol.value.upper()} @ {common.speed_khz} kHz, erase={common.erase_mode.value})..."
+                )
+                gateway.flash(
+                    unique_id=uid,
+                    options=opts,
+                    erase_mode=common.erase_mode.value,
+                    files=files,
+                    smart_flash=bool(driver_config.get("smart_flash", True)),
+                    trust_crc=bool(driver_config.get("trust_crc", False)),
+                    keep_unwritten=keep_unwritten,
+                    reset_after=bool(driver_config.get("reset_after_flash", True)),
+                )
+                elapsed = time.monotonic() - started
+                _log(f"[pyOCD/SDK] Programmed {len(active_fws)} firmware(s) in {elapsed:.2f}s.")
+                return FlashExecutionResult(
+                    success=True,
+                    erased=common.erase_mode is not EraseMode.NONE,
+                    flashed_files=tuple(fw.path for fw in active_fws),
+                    duration_sec=elapsed,
+                    message=f"Flashed {len(active_fws)} firmware(s) via pyOCD SDK in {elapsed:.2f}s",
+                    logs=tuple(logs),
+                )
+            except Exception as exc:
+                elapsed = time.monotonic() - started
+                err = f"pyOCD flash failed: {exc}"
+                _log(f"[pyOCD/SDK] ERROR: {err}")
+                return FlashExecutionResult(
+                    success=False,
+                    erased=False,
+                    flashed_files=(),
+                    duration_sec=elapsed,
+                    message=err,
+                    logs=tuple(logs),
+                )
 
     # ------------------------------------------------------------------
     # pyocd CLI Backend
@@ -484,14 +489,26 @@ class PyOcdDriver(ProbeDriver):
             load_args.extend(["-O", "keep_unwritten=true"])
 
         active_fws = common.active_firmwares
-        for fw in active_fws:
-            if fw.address is not None and fw.file_format == "bin":
-                load_args.append(f"{fw.path}@{fw.address_hex.lower()}")
-            else:
-                load_args.append(fw.path)
+        with ExitStack() as stack:
+            try:
+                prepared = self._prepare_pyocd_files(active_fws, stack, _log)
+            except Exception as exc:
+                return FlashExecutionResult(
+                    success=False,
+                    erased=False,
+                    flashed_files=(),
+                    duration_sec=time.monotonic() - started,
+                    message=f"pyOCD firmware preparation failed: {exc}",
+                    logs=tuple(logs),
+                )
+            for file_path, fmt, addr in prepared:
+                if addr is not None and fmt == "bin":
+                    load_args.append(f"{file_path}@0x{addr:08x}")
+                else:
+                    load_args.append(file_path)
 
-        _log(f"[pyOCD/CLI] Programming {len(active_fws)} firmware image(s)...")
-        res = self._runner.run(load_args, timeout_sec=120.0)
+            _log(f"[pyOCD/CLI] Programming {len(active_fws)} firmware image(s)...")
+            res = self._runner.run(load_args, timeout_sec=120.0)
         if res.combined_output:
             for ln in res.combined_output.splitlines():
                 if ln.strip():
@@ -517,6 +534,90 @@ class PyOcdDriver(ProbeDriver):
             message=f"Flashed {len(active_fws)} firmware(s) via pyOCD CLI in {elapsed:.2f}s",
             logs=tuple(logs),
         )
+
+    def _prepare_pyocd_files(
+        self,
+        firmwares: tuple[FirmwareImage, ...],
+        stack: ExitStack,
+        log_fn: Callable[[str], None],
+    ) -> list[tuple[str, str, int | None]]:
+        """Convert Motorola S-Record (.s37/.s19/.s28/.srec/.mot) files into temporary .hex files for pyOCD."""
+        prepared: list[tuple[str, str, int | None]] = []
+        for fw in firmwares:
+            if fw.file_format in SRECORD_FIRMWARE_FORMATS:
+                hex_text = convert_srecord_to_intel_hex(Path(fw.path))
+                tmp = tempfile.NamedTemporaryFile(
+                    mode="w", suffix=".hex", encoding="utf-8", delete=False
+                )
+                tmp.write(hex_text)
+                tmp.close()
+                tmp_path = Path(tmp.name)
+                stack.callback(lambda p=tmp_path: p.unlink(missing_ok=True))
+                log_fn(
+                    f"[pyOCD] Converted Motorola S-Record {Path(fw.path).name} -> temporary Intel HEX"
+                )
+                prepared.append((str(tmp_path), "hex", None))
+            else:
+                prepared.append((fw.path, fw.file_format, fw.address))
+        return prepared
+
+
+def _format_ihex_record(length: int, offset: int, rec_type: int, data: bytes) -> str:
+    header = bytes([length, (offset >> 8) & 0xFF, offset & 0xFF, rec_type])
+    checksum = (-sum(header + data)) & 0xFF
+    return f":{(header + data).hex().upper()}{checksum:02X}"
+
+
+def convert_srecord_to_intel_hex(srec_path: Path | str) -> str:
+    """Parse Motorola S-Record (.s37/.s19/.s28/.srec/.mot) with checksum verification into Intel HEX."""
+    addr_len_by_type = {"1": 2, "2": 3, "3": 4}
+    out_lines: list[str] = []
+    current_upper: int | None = None
+
+    raw_text = Path(srec_path).read_text(encoding="utf-8", errors="strict")
+    for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not line.startswith(("S", "s")) or len(line) < 10:
+            raise ValueError(f"Invalid S-Record header at line {line_no}")
+        rec_kind = line[1]
+        try:
+            raw_bytes = bytes.fromhex(line[2:])
+        except ValueError as exc:
+            raise ValueError(f"Malformed hex digits in S-Record at line {line_no}") from exc
+
+        byte_count = raw_bytes[0]
+        if byte_count != len(raw_bytes) - 1:
+            raise ValueError(f"S-Record byte count mismatch at line {line_no}")
+        if (sum(raw_bytes) & 0xFF) != 0xFF:
+            raise ValueError(f"S-Record checksum mismatch at line {line_no}")
+
+        if rec_kind not in addr_len_by_type:
+            continue
+
+        addr_bytes = addr_len_by_type[rec_kind]
+        if len(raw_bytes) < 1 + addr_bytes + 1:
+            raise ValueError(f"Truncated S{rec_kind} record at line {line_no}")
+        base_addr = int.from_bytes(raw_bytes[1 : 1 + addr_bytes], "big")
+        payload = raw_bytes[1 + addr_bytes : -1]
+
+        pos = 0
+        while pos < len(payload):
+            cur_addr = base_addr + pos
+            upper = (cur_addr >> 16) & 0xFFFF
+            offset = cur_addr & 0xFFFF
+            if upper != current_upper:
+                out_lines.append(_format_ihex_record(2, 0, 0x04, upper.to_bytes(2, "big")))
+                current_upper = upper
+            chunk_len = min(16, len(payload) - pos, 0x10000 - offset)
+            out_lines.append(
+                _format_ihex_record(chunk_len, offset, 0x00, payload[pos : pos + chunk_len])
+            )
+            pos += chunk_len
+
+    out_lines.append(":00000001FF")
+    return "\n".join(out_lines) + "\n"
 
 
 def _parse_key_value_options(raw: Any) -> dict[str, str]:

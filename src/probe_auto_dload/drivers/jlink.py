@@ -27,6 +27,8 @@ _DP_ID_RE = re.compile(r"0x[0-9A-Fa-f]{6,8}")
 _JLINK_FAILURE_MARKERS = (
     "cannot connect to target",
     "failed to connect",
+    "failed to open file",
+    "failed to ",
     "could not connect",
     "cannot connect to j-link",
     "no j-link found",
@@ -527,10 +529,21 @@ def _extract_last_meaningful_line(output: str) -> str:
     return _extract_jlink_error_line(output)
 
 
+_JLINK_TEARDOWN_PREFIXES = (
+    "ondisconnecttarget(",
+    "script processing completed",
+    "j-link>q",
+)
+
+
 def _extract_jlink_error_line(output: str) -> str:
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     for ln in reversed(lines):
         low = ln.lower()
         if any(marker in low for marker in _JLINK_FAILURE_MARKERS):
+            return ln
+    for ln in reversed(lines):
+        low = ln.lower()
+        if not low.startswith(_JLINK_TEARDOWN_PREFIXES):
             return ln
     return lines[-1] if lines else ""
