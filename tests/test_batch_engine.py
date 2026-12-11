@@ -227,4 +227,22 @@ def test_engine_transitions_to_error_phase_when_driver_executable_is_missing(
     _wait_until(lambda: engine.snapshot().phase is SessionPhase.ERROR)
     snap = engine.snapshot()
     assert "openocd.exe not found" in snap.status_message
-    engine.stop()
+    stopped = engine.stop()
+    assert stopped.phase is SessionPhase.IDLE
+    assert stopped.last_probe_detail == ""
+
+
+def test_engine_stop_clears_stale_probe_detail(tmp_path: Path) -> None:
+    bench = ControllableBenchDriver()
+    registry = DriverRegistry()
+    registry.register(bench)
+    engine = BatchAutoFlashEngine(registry)
+
+    engine.prepare_manual_session(_make_job(tmp_path))
+    engine.step_once()
+    assert engine.snapshot().last_probe_detail == "No target on SWD bus"
+
+    stopped = engine.stop()
+    assert stopped.phase is SessionPhase.IDLE
+    assert stopped.status_message == "批量自动烧录已停止"
+    assert stopped.last_probe_detail == ""

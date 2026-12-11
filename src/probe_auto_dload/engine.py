@@ -183,6 +183,8 @@ class BatchAutoFlashEngine:
             self._succeeded_count = 0
             self._failed_count = 0
             self._last_cycle_outcome = None
+            if self._phase is SessionPhase.IDLE:
+                self._last_probe_detail = ""
             self._history.clear()
             self._logs.clear()
         snap = self.snapshot()
@@ -211,6 +213,7 @@ class BatchAutoFlashEngine:
             self._connect_streak = 0
             self._disconnect_streak = 0
             self._current_target_id = None
+            self._last_probe_detail = ""
             self._last_cycle_outcome = None
             self._phase = SessionPhase.WAITING_CONNECT
             self._status_message = f"等待目标 MCU ({validated.common.mcu_model}) 接入..."
@@ -268,6 +271,7 @@ class BatchAutoFlashEngine:
             self._connect_streak = 0
             self._disconnect_streak = 0
             self._current_target_id = None
+            self._last_probe_detail = ""
             self._status_message = "批量自动烧录已停止"
         if was_active:
             self._append_log("info", "批量自动烧录会话已停止。")

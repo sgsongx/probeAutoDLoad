@@ -1,8 +1,11 @@
+import os
 from pathlib import Path
 from typing import Any
 
-from probe_auto_dload.drivers.base import CommandResult
-from probe_auto_dload.drivers.jlink import JLinkDriver
+import pytest
+
+from probe_auto_dload.drivers.base import CommandResult, DriverExecutionError
+from probe_auto_dload.drivers.jlink import JLinkDriver, discover_jlink_executable
 from probe_auto_dload.models import CommonConfig
 from probe_auto_dload.registry import DriverRegistry
 
@@ -282,3 +285,106 @@ def test_jlink_hex_with_leftover_address_omits_bin_only_addr_and_reports_real_er
     assert fail_res.success is False
     assert "Programming failed @ address 0x08000000" in fail_res.message
     assert "OnDisconnectTarget" not in fail_res.message
+
+
+def test_discover_jlink_skips_java_jdk_jlink_on_path_and_finds_segger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jdk_bin = tmp_path / "jdk-17" / "bin"
+    jdk_bin.mkdir(parents=True)
+    (jdk_bin / "jlink.exe").write_bytes(b"MZ")
+    (jdk_bin / "java.exe").write_bytes(b"MZ")
+
+    segger_dir = tmp_path / "SEGGER" / "JLink_V818"
+    segger_dir.mkdir(parents=True)
+    segger_exe = segger_dir / "JLink.exe"
+    segger_exe.write_bytes(b"MZ")
+    (segger_dir / "JLink_x64.dll").write_bytes(b"MZ")
+
+    monkeypatch.setenv("PATH", f"{jdk_bin}{os.pathsep}{segger_dir}")
+    discovered = discover_jlink_executable()
+    assert discovered is not None
+    assert Path(discovered).resolve() == segger_exe.resolve()
+
+
+def test_jlink_cli_raises_fatal_error_when_java_jlink_output_detected(tmp_path: Path) -> None:
+    class JavaJLinkRunner:
+        def run(self, args: list[str], *, timeout_sec: float = 60.0) -> CommandResult:
+            return CommandResult(
+                returncode=2,
+                stdout=(
+                    "错误: 未知选项: -NoGui\n"
+                    "用法: jlink <选项> --module-path <模块路径> --add-modules <模块>\n"
+                    "使用 --help 可列出可能的选项\n"
+                ),
+                stderr="",
+            )
+
+    common = _build_multi_fw_common(tmp_path, erase_mode="sector")
+    driver = JLinkDriver(
+        command_runner=JavaJLinkRunner(),
+        executable_finder=lambda _: "C:/JDK/bin/jlink.exe",
+    )
+    with pytest.raises(DriverExecutionError, match="Java JDK"):
+        driver.probe_target(common, {"backend": "jlink_exe"})
+
+
+def test_jlink_cli_efr32_init_target_retry_then_connect_succeeds_and_extracts_swdp_id(
+    tmp_path: Path,
+) -> None:
+    efr32_ok_output = (
+        'Device "EFR32BG22CXXXF512" selected.\n'
+        "Connecting to target via SWD\n"
+        "InitTarget() start\n"
+        "SWD selected. Executing JTAG -> SWD switching sequence.\n"
+        "Failed to init DAP.\n"
+        "Can not attach to CPU. Resetting via nRESET pin and trying again...\n"
+        "SWD selected. Executing JTAG -> SWD switching sequence.\n"
+        "Connected to:\n"
+        "  Device Family: Blue Gecko 2\n"
+        "  Family Number: 0x00000049\n"
+        "  Device Number: 0x00000000\n"
+        "  Flash size:    0x00080000\n"
+        "InitTarget() end - Took 152ms\n"
+        "Found SW-DP with ID 0x6BA02477\n"
+        "AP[0]: Core found\n"
+        "Cortex-M33 identified.\n"
+        "O.K.\n"
+        "Script processing completed.\n"
+    )
+
+    class Efr32RetryRunner:
+        def run(self, args: list[str], *, timeout_sec: float = 60.0) -> CommandResult:
+            return CommandResult(returncode=0, stdout=efr32_ok_output, stderr="")
+
+    common = _build_multi_fw_common(tmp_path, erase_mode="sector")
+    driver = JLinkDriver(
+        command_runner=Efr32RetryRunner(),
+        executable_finder=lambda _: "C:/SEGGER/JLink.exe",
+    )
+    presence = driver.probe_target(common, {"backend": "jlink_exe"})
+    assert presence.connected is True
+    assert presence.target_id == "0x6BA02477"
+
+    flash_res = driver.erase_and_flash(common, {"backend": "jlink_exe"})
+    assert flash_res.success is True
+
+    class Efr32FailRunner:
+        def run(self, args: list[str], *, timeout_sec: float = 60.0) -> CommandResult:
+            return CommandResult(
+                returncode=1,
+                stdout=(
+                    "Failed to init DAP.\n"
+                    "Error occurred: Could not connect to the target device.\n"
+                    "Script processing completed.\n"
+                ),
+                stderr="",
+            )
+
+    fail_driver = JLinkDriver(
+        command_runner=Efr32FailRunner(),
+        executable_finder=lambda _: "C:/SEGGER/JLink.exe",
+    )
+    absent = fail_driver.probe_target(common, {"backend": "jlink_exe"})
+    assert absent.connected is False
+    assert "Error occurred: Could not connect to the target device." in absent.detail

@@ -13,6 +13,7 @@ from probe_auto_dload.drivers.base import (
     CommandResult,
     DriverExecutionError,
     SubprocessCommandRunner,
+    decode_subprocess_output,
 )
 from probe_auto_dload.drivers.jlink import JLinkDriver, discover_jlink_executable
 from probe_auto_dload.drivers.openocd import OpenOcdDriver
@@ -71,6 +72,30 @@ def test_subprocess_command_runner_executes_real_command_and_handles_missing_or_
 
     with pytest.raises(DriverExecutionError, match="timed out"):
         runner.run([sys.executable, "-c", "import time; time.sleep(2)"], timeout_sec=0.1)
+
+
+def test_decode_subprocess_output_handles_utf8_and_windows_gbk_without_mojibake() -> None:
+    utf8_text = "批量自动烧录正常\n"
+    assert decode_subprocess_output(utf8_text.encode("utf-8")) == utf8_text
+
+    gbk_bytes = "使用 --help 可列出可能的选项\r\n".encode("gbk")
+    decoded = decode_subprocess_output(gbk_bytes)
+    if sys.platform == "win32":
+        assert decoded == "使用 --help 可列出可能的选项\n"
+        assert "\ufffd" not in decoded
+
+        runner = SubprocessCommandRunner()
+        res = runner.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write('使用 --help 可列出可能的选项\\r\\n'.encode('gbk'))",
+            ],
+            timeout_sec=5.0,
+        )
+        assert res.returncode == 0
+        assert res.combined_output == "使用 --help 可列出可能的选项"
+        assert "\ufffd" not in res.combined_output
 
 
 def test_default_registry_contains_exact_three_production_drivers() -> None:

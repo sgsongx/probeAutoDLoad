@@ -66,19 +66,32 @@
   function renderToolchainHint() {
     const t = state.detectedTools;
     const hints = [];
+    const tooltips = [];
     if (state.selectedDriverId === "jlink") {
       if (t.pylink_sdk) hints.push("pylink SDK 已就绪");
-      if (t.jlink_exe) hints.push("JLink.exe 已检出");
+      if (t.jlink_exe) {
+        hints.push("JLink.exe 已检出");
+        tooltips.push(`JLink.exe: ${t.jlink_exe}`);
+      }
       if (!hints.length) hints.push("未检出默认 J-Link，可在下方指定路径或启用靶机仿真");
     } else if (state.selectedDriverId === "pyocd") {
       if (t.pyocd_sdk) hints.push("pyOCD SDK 已就绪");
-      if (t.pyocd_exe) hints.push("pyocd CLI 已检出");
+      if (t.pyocd_exe) {
+        hints.push("pyocd CLI 已检出");
+        tooltips.push(`pyocd: ${t.pyocd_exe}`);
+      }
       if (!hints.length) hints.push("未检出默认 pyOCD，可在下方指定路径或启用靶机仿真");
     } else if (state.selectedDriverId === "openocd") {
-      if (t.openocd_exe) hints.push(`已检出 ${t.openocd_exe}`);
-      else hints.push("系统 PATH 未检出 openocd，请在下方配置路径或启用靶机仿真");
+      if (t.openocd_exe) {
+        hints.push(`已检出 ${t.openocd_exe}`);
+        tooltips.push(`openocd: ${t.openocd_exe}`);
+      } else {
+        hints.push("系统 PATH 未检出 openocd，请在下方配置路径或启用靶机仿真");
+      }
     }
-    el("toolchain-probe-hint").textContent = hints.join(" | ");
+    const hintNode = el("toolchain-probe-hint");
+    hintNode.textContent = hints.join(" | ");
+    hintNode.title = tooltips.join("\n");
   }
 
   function syncProtocolAndEraseSupport(driver) {

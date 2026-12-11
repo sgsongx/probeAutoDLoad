@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import locale
+import os
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -109,6 +111,54 @@ class CommandRunner(Protocol):
     def run(self, args: list[str], *, timeout_sec: float = 60.0) -> CommandResult: ...
 
 
+def _candidate_fallback_encodings() -> tuple[str, ...]:
+    candidates: list[str] = []
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            for cp in (kernel32.GetConsoleOutputCP(), kernel32.GetACP(), kernel32.GetOEMCP()):
+                if cp:
+                    candidates.append(f"cp{cp}")
+        except Exception:
+            pass
+        candidates.append("mbcs")
+    preferred = locale.getpreferredencoding(False)
+    if preferred:
+        candidates.append(preferred)
+
+    seen: set[str] = {"utf-8", "utf8", "utf_8"}
+    unique: list[str] = []
+    for enc in candidates:
+        norm = enc.lower().replace("-", "_")
+        if norm not in seen:
+            seen.add(norm)
+            unique.append(enc)
+    return tuple(unique)
+
+
+def decode_subprocess_output(raw: bytes | str | None) -> str:
+    """Decode subprocess bytes trying UTF-8 first, then OS native codepages (e.g. Windows CP936)."""
+    if not raw:
+        return ""
+    if isinstance(raw, str):
+        return raw.replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+        for enc in _candidate_fallback_encodings():
+            try:
+                text = raw.decode(enc)
+                break
+            except (UnicodeDecodeError, LookupError):
+                continue
+        else:
+            text = raw.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class SubprocessCommandRunner:
     """Production CommandRunner executing external CLI binaries via subprocess."""
 
@@ -117,9 +167,6 @@ class SubprocessCommandRunner:
             completed = subprocess.run(
                 args,
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=timeout_sec,
                 check=False,
             )
@@ -131,8 +178,8 @@ class SubprocessCommandRunner:
             ) from exc
         return CommandResult(
             returncode=completed.returncode,
-            stdout=completed.stdout or "",
-            stderr=completed.stderr or "",
+            stdout=decode_subprocess_output(completed.stdout),
+            stderr=decode_subprocess_output(completed.stderr),
         )
 
 

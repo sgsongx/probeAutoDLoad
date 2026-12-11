@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import os
 import re
-import shutil
 import tempfile
 import time
 from collections.abc import Callable
@@ -23,6 +23,7 @@ from probe_auto_dload.drivers.base import (
 )
 from probe_auto_dload.models import CommonConfig, EraseMode, TransportProtocol
 
+_SWD_DP_ID_RE = re.compile(r"(?:SW-DP|JTAG-DP)\s+with\s+ID\s+(0x[0-9A-Fa-f]{6,8})", re.IGNORECASE)
 _DP_ID_RE = re.compile(r"0x[0-9A-Fa-f]{6,8}")
 _JLINK_FAILURE_MARKERS = (
     "cannot connect to target",
@@ -34,9 +35,46 @@ _JLINK_FAILURE_MARKERS = (
     "no j-link found",
     "communication timed out",
     "error:",
+    "error occurred",
     "programming failed",
     "verification failed",
     "unknown device",
+)
+
+_JLINK_INIT_RETRY_MARKERS = (
+    "failed to init dap",
+    "can not attach to cpu",
+    "connecting to cpu after reset via reset pin failed",
+    "connect failed. resetting via reset pin and trying again",
+)
+
+_JLINK_CONNECTED_MARKERS = (
+    "identified.",
+    "found sw-dp",
+    "found jtag-dp",
+    "core found",
+)
+
+_JAVA_JLINK_OUTPUT_MARKERS = (
+    "--module-path",
+    "--add-modules",
+)
+
+_SEGGER_SIBLING_MARKERS = (
+    "JLink_x64.dll",
+    "JLinkARM.dll",
+    "libjlinkarm.so",
+    "libjlinkarm.dylib",
+    "JLinkDevices.xml",
+)
+
+_JAVA_JDK_SIBLING_MARKERS = (
+    "java.exe",
+    "javac.exe",
+    "jmod.exe",
+    "javaw.exe",
+    "java",
+    "jmod",
 )
 
 _JLINK_TRANSIENT_USB_MARKERS = (
@@ -49,8 +87,106 @@ _TIF_JTAG = 0
 _TIF_SWD = 1
 
 
+def _has_segger_sibling(path: Path) -> bool:
+    parent = path.parent
+    return any((parent / marker).is_file() for marker in _SEGGER_SIBLING_MARKERS)
+
+
+def _is_java_jlink_executable(candidate: Path) -> bool:
+    """Return True when a discovered 'jlink' binary is Java JDK's linker instead of SEGGER J-Link."""
+    if _has_segger_sibling(candidate):
+        return False
+    parent = candidate.parent
+    if any((parent / marker).is_file() for marker in _JAVA_JDK_SIBLING_MARKERS):
+        return True
+    lowered_parts = {part.lower() for part in candidate.parts}
+    if any(token in part for part in lowered_parts for token in ("jdk", "jre", "openjdk", "java")):
+        return True
+    if os.name == "nt":
+        # SEGGER ships 'JLink.exe' (mixed case); JDK ships lowercase 'jlink.exe'
+        try:
+            for entry in os.listdir(parent):
+                if entry.lower() == "jlink.exe":
+                    return entry == "jlink.exe"
+        except OSError:
+            pass
+    return False
+
+
+def _discover_jlink_from_path() -> str | None:
+    path_env = os.environ.get("PATH", "")
+    for raw_dir in path_env.split(os.pathsep):
+        cleaned = raw_dir.strip().strip('"')
+        if not cleaned:
+            continue
+        dir_path = Path(cleaned)
+        if not dir_path.is_dir():
+            continue
+        for exe_name in ("JLink.exe", "JLinkExe"):
+            cand = dir_path / exe_name
+            if cand.is_file() and not _is_java_jlink_executable(cand):
+                return str(cand)
+    return None
+
+
+def _discover_segger_dirs_from_registry() -> list[Path]:
+    """Read SEGGER J-Link installation directories from Windows Registry, newest version first."""
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    found: list[tuple[int, str, Path]] = []
+    roots = (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE)
+    subkeys = (r"Software\SEGGER\J-Link", r"Software\WOW6432Node\SEGGER\J-Link")
+
+    def _read_install_entry(key: Any, label: str) -> None:
+        try:
+            install_path, _ = winreg.QueryValueEx(key, "InstallPath")
+        except OSError:
+            return
+        if not isinstance(install_path, str) or not install_path.strip():
+            return
+        version = 0
+        try:
+            ver_val, _ = winreg.QueryValueEx(key, "CurrentVersion")
+            if isinstance(ver_val, int):
+                version = ver_val
+        except OSError:
+            pass
+        found.append((version, label, Path(install_path.strip())))
+
+    for root in roots:
+        for sub in subkeys:
+            try:
+                with winreg.OpenKey(root, sub) as key:
+                    _read_install_entry(key, sub)
+                    sub_count = winreg.QueryInfoKey(key)[0]
+                    for idx in range(sub_count):
+                        child_name = winreg.EnumKey(key, idx)
+                        try:
+                            with winreg.OpenKey(key, child_name) as child_key:
+                                _read_install_entry(child_key, child_name)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+    found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for _, _, path in found:
+        norm = str(path).lower()
+        if norm not in seen and path.is_dir():
+            seen.add(norm)
+            deduped.append(path)
+    return deduped
+
+
 def discover_jlink_executable(custom_path: str = "") -> str | None:
-    """Locate JLink.exe (Windows) or JLinkExe (Linux/macOS) from user path, PATH, or SEGGER dirs."""
+    """Locate SEGGER JLink.exe/JLinkExe from user path, PATH, Windows Registry, or SEGGER dirs."""
     if custom_path:
         p = Path(custom_path)
         if p.is_file():
@@ -61,15 +197,21 @@ def discover_jlink_executable(custom_path: str = "") -> str | None:
                 if cand.is_file():
                     return str(cand)
 
-    for exe_name in ("JLink.exe", "JLinkExe"):
-        found = shutil.which(exe_name)
-        if found:
-            return found
+    found = _discover_jlink_from_path()
+    if found:
+        return found
+
+    for reg_dir in _discover_segger_dirs_from_registry():
+        for name in ("JLink.exe", "JLinkExe"):
+            cand = reg_dir / name
+            if cand.is_file():
+                return str(cand)
 
     search_roots = [
         Path("C:/Program Files/SEGGER"),
         Path("C:/Program Files (x86)/SEGGER"),
         Path("/opt/SEGGER"),
+        Path("/Applications/SEGGER"),
     ]
     candidates: list[Path] = []
     for root in search_roots:
@@ -425,19 +567,31 @@ class JLinkDriver(ProbeDriver):
         try:
             args = self._build_cli_args(exe, str(tmp_path), driver_config)
             res = self._runner.run(args, timeout_sec=timeout_sec)
-            return res.returncode, res.combined_output
+            combined = res.combined_output
+            lowered = combined.lower()
+            if any(marker in lowered for marker in _JAVA_JLINK_OUTPUT_MARKERS):
+                raise DriverExecutionError(
+                    f"检测到调用的是 Java JDK 的 jlink 工具（{exe}），而非 SEGGER JLink.exe。"
+                    "请安装 SEGGER J-Link 或在驱动设置“J-Link 工具/DLL 路径”中指定正确的 JLink.exe。"
+                )
+            return res.returncode, combined
         finally:
             tmp_path.unlink(missing_ok=True)
 
     def _probe_via_cli(self, common: CommonConfig, driver_config: dict[str, Any]) -> TargetPresence:
         lines = self._build_header_lines(common, driver_config)
         code, output = self._run_jlink_script(lines, driver_config, timeout_sec=10.0)
-        lowered = output.lower()
-        if code != 0 or any(marker in lowered for marker in _JLINK_FAILURE_MARKERS):
-            summary = _extract_last_meaningful_line(output) or "Target MCU not detected"
+        connected_confirmed = _has_jlink_connect_confirmation(output)
+        failure_line = _find_jlink_failure_line(output, connected_confirmed=connected_confirmed)
+        if code != 0 or failure_line is not None:
+            summary = failure_line or _extract_last_meaningful_line(output) or "Target MCU not detected"
             return TargetPresence(connected=False, detail=summary)
-        dp_match = _DP_ID_RE.search(output)
-        target_id = dp_match.group(0) if dp_match else None
+        dp_match = _SWD_DP_ID_RE.search(output)
+        if dp_match:
+            target_id: str | None = dp_match.group(1)
+        else:
+            fallback_match = _DP_ID_RE.search(output)
+            target_id = fallback_match.group(0) if fallback_match else None
         return TargetPresence(
             connected=True,
             detail=f"J-Link connected ({common.mcu_model}{', ' + target_id if target_id else ''})",
@@ -496,10 +650,15 @@ class JLinkDriver(ProbeDriver):
                 _log(f"[J-Link] {out_line.strip()}")
 
         elapsed = time.monotonic() - started
-        lowered = output.lower()
-        failed = code != 0 or any(marker in lowered for marker in _JLINK_FAILURE_MARKERS)
+        connected_confirmed = _has_jlink_connect_confirmation(output)
+        failure_line = _find_jlink_failure_line(output, connected_confirmed=connected_confirmed)
+        failed = code != 0 or failure_line is not None
         if failed:
-            reason = _extract_jlink_error_line(output) or f"JLink.exe exited with code {code}"
+            reason = (
+                failure_line
+                or _extract_jlink_error_line(output)
+                or f"JLink.exe exited with code {code}"
+            )
             return FlashExecutionResult(
                 success=False,
                 erased=False,
@@ -536,12 +695,27 @@ _JLINK_TEARDOWN_PREFIXES = (
 )
 
 
-def _extract_jlink_error_line(output: str) -> str:
+def _has_jlink_connect_confirmation(output: str) -> bool:
+    lowered = output.lower()
+    return any(marker in lowered for marker in _JLINK_CONNECTED_MARKERS)
+
+
+def _find_jlink_failure_line(output: str, *, connected_confirmed: bool = False) -> str | None:
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     for ln in reversed(lines):
         low = ln.lower()
+        if connected_confirmed and any(retry in low for retry in _JLINK_INIT_RETRY_MARKERS):
+            continue
         if any(marker in low for marker in _JLINK_FAILURE_MARKERS):
             return ln
+    return None
+
+
+def _extract_jlink_error_line(output: str) -> str:
+    failure = _find_jlink_failure_line(output, connected_confirmed=False)
+    if failure:
+        return failure
+    lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     for ln in reversed(lines):
         low = ln.lower()
         if not low.startswith(_JLINK_TEARDOWN_PREFIXES):
